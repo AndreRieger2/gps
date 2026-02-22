@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Rastreamento GPS</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      font-family: Arial, Helvetica, sans-serif;
+    }
+
+    #map {
+      height: 100vh;
+      width: 100vw;
+    }
+
+    .open-btn {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      z-index: 1100;
+      padding: 12px 18px;
+      font-size: 16px;
+      background: #2563eb;
+      color: white;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+
+    .controls {
+      position: fixed;
+      bottom: 30px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 1100;
+      display: flex;
+      gap: 15px;
+    }
+
+    .controls button {
+      padding: 12px 20px;
+      font-size: 15px;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      color: white;
+      transition: 0.2s;
+    }
+
+    .primary { background: #16a34a; }
+    .danger { background: #dc2626; }
+    .clear { background: #6b7280; }
+
+    .dashboard {
+      position: fixed;
+      top: 0;
+      right: -400px;
+      width: 350px;
+      height: 100vh;
+      background: #1e1e1e;
+      color: white;
+      padding: 20px;
+      transition: right 0.3s ease;
+      z-index: 1000;
+      overflow-y: auto;
+    }
+
+    .dashboard.active {
+      right: 0;
+    }
+
+    #closeDashboard {
+      position: absolute;
+      top: 15px;
+      right: 15px;
+      background: transparent;
+      border: none;
+      color: white;
+      font-size: 18px;
+      cursor: pointer;
+    }
+
+    #historicoRotas li {
+      background: #2a2a2a;
+      margin-bottom: 8px;
+      padding: 8px;
+      border-radius: 6px;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="map"></div>
+
+  <button id="openDashboard" class="open-btn">☰ Dashboard</button>
+
+  <div class="controls">
+    <button id="toggleBtn" class="primary">Iniciar Rota</button>
+    <button id="clearBtn" class="clear">Apagar Rota</button>
+  </div>
+
+  <div id="dashboard" class="dashboard">
+    <button id="closeDashboard">✕</button>
+
+    <h2>Dados da Rota</h2>
+    <p><strong>Distância:</strong> <span id="distancia">0</span> km</p>
+    <p><strong>Tempo:</strong> <span id="tempo">0</span> min</p>
+    <p><strong>Velocidade Média:</strong> <span id="velMedia">0</span> km/h</p>
+
+    <hr>
+    <h3>Histórico</h3>
+    <ul id="historicoRotas"></ul>
+  </div>
+
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+  <script>
+    const map = L.map('map').setView([-20.750, -51.700], 13);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png')
+      .addTo(map);
+
+    let pontos = [];
+    let distanciaTotal = 0;
+    let inicioTempo = null;
+    let rotaAtiva = false;
+    let polyline = L.polyline([], { color: 'blue' }).addTo(map);
+
+    const toggleBtn = document.getElementById("toggleBtn");
+
+    function calcularDistancia(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLon = (lon2 - lon1) * Math.PI / 180;
+
+      const a =
+        Math.sin(dLat/2)**2 +
+        Math.cos(lat1 * Math.PI/180) *
+        Math.cos(lat2 * Math.PI/180) *
+        Math.sin(dLon/2)**2;
+
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+      return R * c;
+    }
+
+    function atualizarDashboard() {
+      const tempoMin = inicioTempo ? (Date.now() - inicioTempo) / 60000 : 0;
+      const velMedia = tempoMin > 0 ? distanciaTotal / (tempoMin / 60) : 0;
+
+      document.getElementById("distancia").textContent = distanciaTotal.toFixed(2);
+      document.getElementById("tempo").textContent = tempoMin.toFixed(1);
+      document.getElementById("velMedia").textContent = velMedia.toFixed(2);
+    }
+
+    toggleBtn.addEventListener("click", () => {
+
+      if (!rotaAtiva) {
+        // INICIAR
+        rotaAtiva = true;
+        pontos = [];
+        distanciaTotal = 0;
+        inicioTempo = Date.now();
+        polyline.setLatLngs([]);
+        atualizarDashboard();
+
+        toggleBtn.textContent = "Finalizar Rota";
+        toggleBtn.classList.remove("primary");
+        toggleBtn.classList.add("danger");
+
+      } else {
+        // FINALIZAR
+        rotaAtiva = false;
+
+        const tempoMin = (Date.now() - inicioTempo) / 60000;
+        const velMedia = tempoMin > 0 ? distanciaTotal / (tempoMin / 60) : 0;
+
+        const item = document.createElement("li");
+        item.style.display = "flex";
+        item.style.justifyContent = "space-between";
+        item.style.alignItems = "center";
+
+        const info = document.createElement("span");
+        info.textContent =
+          `Dist: ${distanciaTotal.toFixed(2)} km | Tempo: ${tempoMin.toFixed(1)} min | Vel: ${velMedia.toFixed(2)} km/h`;
+
+        const deleteBtn = document.createElement("button");
+        deleteBtn.textContent = "🗑";
+        deleteBtn.style.background = "#dc2626";
+        deleteBtn.style.color = "white";
+        deleteBtn.style.border = "none";
+        deleteBtn.style.padding = "5px 8px";
+        deleteBtn.style.borderRadius = "4px";
+        deleteBtn.style.cursor = "pointer";
+
+        deleteBtn.addEventListener("click", () => {
+          item.remove();
+        });
+
+        item.appendChild(info);
+        item.appendChild(deleteBtn);
+
+        document.getElementById("historicoRotas").prepend(item);
+
+        toggleBtn.textContent = "Iniciar Rota";
+        toggleBtn.classList.remove("danger");
+        toggleBtn.classList.add("primary");
+      }
+    });
+
+    document.getElementById("clearBtn").addEventListener("click", () => {
+      rotaAtiva = false;
+      pontos = [];
+      distanciaTotal = 0;
+      inicioTempo = null;
+      polyline.setLatLngs([]);
+      atualizarDashboard();
+
+      toggleBtn.textContent = "Iniciar Rota";
+      toggleBtn.classList.remove("danger");
+      toggleBtn.classList.add("primary");
+    });
+
+    map.on('click', function(e) {
+      if (!rotaAtiva) return;
+
+      const { lat, lng } = e.latlng;
+
+      if (pontos.length > 0) {
+        const ultimo = pontos[pontos.length - 1];
+        distanciaTotal += calcularDistancia(ultimo.lat, ultimo.lng, lat, lng);
+      }
+
+      pontos.push({ lat, lng });
+      polyline.addLatLng([lat, lng]);
+      atualizarDashboard();
+    });
+
+    const dashboard = document.getElementById("dashboard");
+    const openBtn = document.getElementById("openDashboard");
+    const closeBtn = document.getElementById("closeDashboard");
+
+    openBtn.addEventListener("click", () => {
+      dashboard.classList.add("active");
+      openBtn.style.display = "none";
+    });
+
+    closeBtn.addEventListener("click", () => {
+      dashboard.classList.remove("active");
+      openBtn.style.display = "block";
+    });
+
+  </script>
+
+</body>
+</html>
